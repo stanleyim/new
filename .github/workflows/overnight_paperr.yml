@@ -1,0 +1,64 @@
+name: Overnight Paper (밤사이 모의 시험)
+
+# New5 밤사이 모의 시험 (계획서 New5_overnight_paper_plan_v4.md). cron-job.org가 21:22 KST에 호출(workflow_dispatch) + 수동 실행. GitHub schedule은 12-02 제거(실행이 하루 가까이 늦어져서).
+# 21:22 = KRX 애프터마켓(16:00~20:00, 9-14 개장) 끝난 뒤 → KRX 일봉은 장중 실시간 갱신이므로 마감 뒤에 받아야 거래량 최종값(백테스트 자료와 같은 기준). 10-26 확인.
+# main 브랜치 overnight_paper/ 폴더에만 커밋. 기존 워크플로·코드는 건드리지 않음.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: overnight-paper
+  cancel-in-progress: false
+
+jobs:
+  paper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install requests pandas pyarrow pykrx
+
+      - name: Seed KRX daily (첫 실행만, minute-data 브랜치에서 복사)
+        run: |
+          mkdir -p overnight_paper
+          if [ ! -f overnight_paper/krx_daily.parquet ]; then
+            git fetch --depth 1 origin minute-data
+            git show origin/minute-data:minute_data/krx_daily.parquet > overnight_paper/krx_daily.parquet
+            ls -la overnight_paper
+          fi
+
+      - name: Run
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          LINE_CHANNEL_TOKEN: ${{ secrets.LINE_CHANNEL_TOKEN }}
+          LINE_GROUP_ID: ${{ secrets.LINE_GROUP_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: python overnight_paper.py
+
+      - name: Commit overnight_paper
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "imroetaeck@gmail.com"
+          git add overnight_paper
+          if git diff --cached --quiet; then
+            echo "변경 없음"
+          else
+            git commit -q -m "Overnight paper $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            for i in 1 2 3; do
+              git pull -q --rebase origin main && git push -q origin HEAD:main && break
+              sleep 10
+            done
+          fi
