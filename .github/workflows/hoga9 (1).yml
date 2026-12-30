@@ -1,0 +1,42 @@
+name: Hoga9 Record (⑨ 예측 기록)
+
+# 읽기 전용 계산(주문·KIS 키·알림 없음). 호가 수집이 끝나면 orderbook/pred9.csv에 예측만 추가.
+on:
+  workflow_run:
+    workflows: ["Orderbook Collect (호가·예상체결 수집)"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hoga9
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version: "3.11"
+      - name: Run
+        run: python hoga9.py
+      - name: Commit pred9
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "imroetaeck@gmail.com"
+          if [ ! -f orderbook/pred9.csv ]; then echo "기록 없음"; exit 0; fi
+          git add orderbook/pred9.csv
+          if git diff --cached --quiet; then echo "변경 없음"; exit 0; fi
+          git commit -q -m "Hoga9 record $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for i in 1 2 3; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0
+            sleep 10
+          done
+          echo "push 실패"; exit 1
